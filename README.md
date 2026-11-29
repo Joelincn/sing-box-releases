@@ -9,6 +9,7 @@
 - **DNS 轮询策略**：支持在 DNS 组中使用 `round_robin` 策略，另有组内服务商 15 分钟熔断剔除（`exclude_threshold`）
 - **出站负载均衡熔断**：`loadbalance` 组 15 分钟熔断剔除（`exclude_threshold`），三种策略通用
 - **支持Mieru 协议出站**
+- **支持Sudoku 协议出站**
 - **多平台支持**：Windows amd64、Linux arm64/amd64、Android SFA
 
 ## 支持的平台
@@ -124,6 +125,28 @@
       "password": "pass",
       "transport": "tcp",
       "multiplexing": "multiplex"
+    }
+  ]
+}
+```
+
+## Sudoku 出站
+
+支持 `sudoku` 协议出站（密钥认证，可选 AEAD 加密、填充、自定义码表、HTTP 伪装）：
+
+```json
+{
+  "outbounds": [
+    {
+      "type": "sudoku",
+      "tag": "sudoku-out",
+      "server": "example.com",
+      "server_port": 443,
+      "key": "your-secret-key",
+      "aead": "aes-128-gcm",
+      "padding_min": 100,
+      "padding_max": 1500,
+      "http_mask_mode": "auto"
     }
   ]
 }
