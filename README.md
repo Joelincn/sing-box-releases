@@ -10,6 +10,7 @@
 - **出站负载均衡熔断**：`loadbalance` 组 15 分钟熔断剔除（`exclude_threshold`），三种策略通用
 - **支持Mieru 协议出站**
 - **支持Sudoku 协议出站**
+- **线路优化**：透明连接重试（`connect_retry`）＋入口服务器自动故障转移（`entry_failover`）
 - **多平台支持**：Windows amd64、Linux arm64/amd64、Android SFA
 
 ## 支持的平台
@@ -108,6 +109,100 @@
 ```
 
 说明：银行类 App 不掐线、SSH 22 端口不掐线；条目内条件 AND、条目间 OR；`package_name` 仅 Android，`process_name`/`process_path` 仅桌面
+
+## 线路可用性优化（连接重试 + 入口故障转移）
+
+两个功能都在 `route` 下，互相独立，建议一起开启。
+
+### 连接重试 `route.connect_retry`
+
+TCP 拨号（含出站握手）失败时，在把错误抛给应用之前，用**同一个出站**自动再试几次。重试发生在应用发送任何数据之前，对浏览器/应用完全透明——用户只会感觉"这次连上了"，而不是看到一次连接失败。
+
+```json
+{
+  "route": {
+    "connect_retry": {
+      "enabled": true,
+      "max_attempts": 4,
+      "delays": ["0s", "1s", "2s", "3s"],
+      "budget": "10s"
+    }
+  }
+}
+```
+
+| 选项 | 默认 | 说明 |
+|------|------|------|
+| `enabled` | `false` | 开关 |
+| `max_attempts` | `4` | 最多尝试次数（含第一次） |
+| `delays` | `0s,1s,2s,3s` | 每次重试前等待时间，超出列表长度后重复使用最后一个值 |
+| `budget` | `10s` | 总耗时上限，达到后不再重试 |
+
+要点：
+
+- 只对 TCP 生效，UDP 不重试。
+- 重试不改变路由选择：出口节点/出口 IP 不变；若出站本身是 `loadbalance` 组，组内仍可能换成员。
+- 只重试可能恢复的错误（连接重置、握手失败、单次拨号超时等）；地址非法、策略拒绝、调用方主动取消会立即返回。
+- **同一次连接无论重试几次，熔断只记 1 次失败，强制测速也只触发 1 次**，不会因为重试把节点重复惩罚。
+- 快速失败能跑满 `max_attempts`；慢超时受 `budget` 约束，通常 2 次左右就停止，总延迟不会叠加到几十秒。
+
+### 入口故障转移 `route.entry_failover`
+
+机场/服务商常用一个入口地址承载很多节点（按端口、SNI 或 Host 分发）。入口挂了，节点本身健康也连不上。开启后会自动从配置里已有的节点域名学习"共享入口池"，拨号时按延迟竞速多个入口，坏入口自动降级，不需要手写地址列表。
+
+```json
+{
+  "route": {
+    "entry_failover": {
+      "enabled": true,
+      "fallback_delay": "500ms",
+      "refresh_interval": "10m",
+      "max_candidates": 4,
+      "min_shared_domains": 3,
+      "max_zone_addresses": 8
+    }
+  }
+}
+```
+
+| 选项 | 默认 | 说明 |
+|------|------|------|
+| `enabled` | `false` | 开关 |
+| `fallback_delay` | `500ms` | 首个入口开始拨号后，等多久再并发下一个候选 |
+| `refresh_interval` | `10m` | 多久重新解析一次节点域名，刷新入口池 |
+| `max_candidates` | `4` | 单次拨号最多并发尝试几个入口 |
+| `min_shared_domains` | `3` | 同一地址至少被几个节点域名共用，才认定为共享入口 |
+| `max_zone_addresses` | `8` | 同一基础域名下地址数超过此值则不参与（典型 CDN，每节点独立 IP） |
+| `include_zones` | 空 | 只对这些域名后缀启用 |
+| `exclude_zones` | 空 | 这些域名后缀不启用 |
+
+要点：
+
+- 入口池由"配置中已有节点域名的 DNS 答案"自动推导，无需维护地址清单。
+- 某域名只解析出一个可用地址时不启用竞速，走原来的拨号路径，行为不变。
+- 只有**出站握手成功后**才把入口记为可用，避免 TCP 通了但协议不通被误判为健康。
+- 地址必须被至少 `min_shared_domains` 个节点域名共用才纳入，防止把 CDN 边缘节点误认成共享入口。
+- 与 `connect_retry` 分工：入口层负责"换入口"，重试层负责"同一路径再试一次"，总耗时由 `budget` 兜底。
+
+### 推荐组合
+
+```json
+{
+  "route": {
+    "connect_retry": {
+      "enabled": true,
+      "max_attempts": 3,
+      "delays": ["0s", "800ms", "2s"],
+      "budget": "8s"
+    },
+    "entry_failover": {
+      "enabled": true
+    }
+  }
+}
+```
+
+线路稳定的环境可以只开 `entry_failover`；经常遇到入口掉线或握手重置的，两个一起开。
 
 ## Mieru 出站
 
