@@ -58,6 +58,20 @@
 
 `dns.auto_client_subnet` 在启动时和每 60 分钟自动探测本机出口公网地址，把它的掩码前缀作为所有 DNS 查询的默认 EDNS Client Subnet（ECS）；同时根据探测到的 IPv4/IPv6 能力自动设置默认 DNS 策略，让 CDN 调度和地址族选择更贴合实际出口。
 
+**最简写法**（只开开关，其余用默认值）：
+
+```json
+{
+  "dns": {
+    "auto_client_subnet": {
+      "enabled": true
+    }
+  }
+}
+```
+
+**完整写法**（下面每一项都是默认值，不修改可整行省略）：
+
 ```json
 {
   "dns": {
@@ -68,34 +82,55 @@
       "refresh_interval": "60m",
       "startup_wait": "3s",
       "timeout": "3s",
+      "sync_dns_strategy": true,
       "use_interface_fallback": true,
-      "sync_dns_strategy": true
+      "providers": [
+        "https://myip.ipip.net",
+        "https://ip.sb",
+        "https://ifconfig.me/ip",
+        "https://icanhazip.com",
+        "https://ipinfo.io/ip",
+        "https://api.ipify.org"
+      ],
+      "stun_servers": [
+        "stun.chat.bilibili.com:3478",
+        "stun.cloudflare.com:3478",
+        "stun.l.google.com:19302"
+      ],
+      "bootstrap_dns": [
+        "223.5.5.5:53",
+        "119.29.29.29:53",
+        "114.114.114.114:53",
+        "1.1.1.1:53",
+        "8.8.8.8:53"
+      ]
     }
   }
 }
 ```
 
-| 选项 | 默认 | 说明 |
-|------|------|------|
-| `enabled` | `false` | 开关 |
-| `ipv4_prefix` | `24` | IPv4 ECS 前缀长度（1–32） |
+> 上例中的数值、布尔值、列表全部是程序内置默认值，**不改就不必写**；只写 `"enabled": true` 与完整写法效果相同。
+
+| 选项 | 默认值 | 说明 |
+|------|--------|------|
+| `enabled` | `false` | 总开关，必须显式设为 `true` 才启用 |
+| `ipv4_prefix` | `24` | IPv4 ECS 前缀长度（1–32），越短越保护隐私、越粗 |
 | `ipv6_prefix` | `56` | IPv6 ECS 前缀长度（1–128） |
-| `refresh_interval` | `60m` | 多久重新探测一次出口地址 |
-| `startup_wait` | `3s` | 启动时最多等待多久拿探测结果；超时先启动，后台继续探测 |
-| `timeout` | `3s` | 单次探测请求超时（失败后内部自动重试） |
-| `providers` | 内置 6 个查 IP 的 HTTPS 接口 | 用于探测出口 IP 的服务 |
-| `stun_servers` | 内置 3 个 STUN 服务器 | STUN 方式探测出口地址 |
-| `bootstrap_dns` | 内置 5 个公共 DNS | 解析 `providers` / `stun_servers` 域名用 |
-| `use_interface_fallback` | `true` | 探测失败时退回用本机网卡地址推算 |
-| `sync_dns_strategy` | `true` | 根据探测结果自动设置默认 DNS 策略 |
+| `refresh_interval` | `"60m"` | 多久重新探测一次出口地址 |
+| `startup_wait` | `"3s"` | 启动时最多等多久拿探测结果；超时先启动，后台继续探测并生效 |
+| `timeout` | `"3s"` | 单次探测请求超时（失败后内部自动重试） |
+| `sync_dns_strategy` | `true` | 按探测结果自动设置默认 DNS 策略；设为 `false` 则只下发 ECS 不改策略 |
+| `use_interface_fallback` | `true` | 探测全部失败时，退回用本机网卡地址推算出口前缀 |
+| `providers` | 内置 6 个查 IP 的 HTTPS 接口 | 依次尝试的出口 IP 查询服务；国内不可达可换成自己能访问的 |
+| `stun_servers` | 内置 3 个 STUN 服务器 | STUN 方式探测出口地址，与 `providers` 互为补充 |
+| `bootstrap_dns` | 内置 5 个公共 DNS | 解析 `providers` / `stun_servers` 域名时使用，避免循环依赖 |
 
 要点：
 
 - 与 `client_subnet` **互斥**，两者同时配置会启动报错；手动指定 `client_subnet` 时请关闭本功能。
 - 自动忽略私网/保留段（`100.64.0.0/10`、`198.18.0.0/15`、`fc00::/7` 等），不会把 Fake-IP 或内网地址当成出口。
-- 策略同步规则：同时有 IPv4+IPv6 → `prefer_ipv6`；仅 IPv4 → `ipv4_only`；仅 IPv6 → `ipv6_only`。`sync_dns_strategy: false` 可只下发 ECS 不改策略。
+- 策略同步规则：同时有 IPv4+IPv6 → `prefer_ipv6`；仅 IPv4 → `ipv4_only`；仅 IPv6 → `ipv6_only`。
 - 探测请求需要能绕过隧道直连，否则可能测到隧道出口的地址。日志出现 `auto client subnet: ... bypass ...` 告警时，按提示配置 `route.auto_detect_interface`、`route.default_mark` 或 `tun.auto_redirect_output_mark` 之一。
-- 内置 `providers` 在国内网络可能不可达，可替换成自己可访问的查 IP 接口。
 
 ## 出站负载均衡熔断剔除
 
