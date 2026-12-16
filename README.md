@@ -7,6 +7,7 @@
 ## 特性
 
 - **DNS 轮询策略**：支持在 DNS 组中使用 `round_robin` 策略，另有组内服务商 15 分钟熔断剔除（`exclude_threshold`）
+- **自动 ECS 与 DNS 策略同步**：`dns.auto_client_subnet` 自动探测出口地址下发 ECS 并按 IPv4/IPv6 能力调整 DNS 策略
 - **出站负载均衡熔断**：`loadbalance` 组 15 分钟熔断剔除（`exclude_threshold`），三种策略通用
 - **支持Mieru 协议出站**
 - **支持Sudoku 协议出站**
@@ -52,6 +53,49 @@
 - 每 15 分钟窗口轮转，计数与剔除自动清零恢复
 - 全被剔除时 fail-open：仍用全量列表，保证不断服
 - 不填或填 0 即关闭（默认关闭）
+
+## 自动 ECS 与 DNS 策略同步
+
+`dns.auto_client_subnet` 在启动时和每 60 分钟自动探测本机出口公网地址，把它的掩码前缀作为所有 DNS 查询的默认 EDNS Client Subnet（ECS）；同时根据探测到的 IPv4/IPv6 能力自动设置默认 DNS 策略，让 CDN 调度和地址族选择更贴合实际出口。
+
+```json
+{
+  "dns": {
+    "auto_client_subnet": {
+      "enabled": true,
+      "ipv4_prefix": 24,
+      "ipv6_prefix": 56,
+      "refresh_interval": "60m",
+      "startup_wait": "3s",
+      "timeout": "3s",
+      "use_interface_fallback": true,
+      "sync_dns_strategy": true
+    }
+  }
+}
+```
+
+| 选项 | 默认 | 说明 |
+|------|------|------|
+| `enabled` | `false` | 开关 |
+| `ipv4_prefix` | `24` | IPv4 ECS 前缀长度（1–32） |
+| `ipv6_prefix` | `56` | IPv6 ECS 前缀长度（1–128） |
+| `refresh_interval` | `60m` | 多久重新探测一次出口地址 |
+| `startup_wait` | `3s` | 启动时最多等待多久拿探测结果；超时先启动，后台继续探测 |
+| `timeout` | `3s` | 单次探测请求超时（失败后内部自动重试） |
+| `providers` | 内置 6 个查 IP 的 HTTPS 接口 | 用于探测出口 IP 的服务 |
+| `stun_servers` | 内置 3 个 STUN 服务器 | STUN 方式探测出口地址 |
+| `bootstrap_dns` | 内置 5 个公共 DNS | 解析 `providers` / `stun_servers` 域名用 |
+| `use_interface_fallback` | `true` | 探测失败时退回用本机网卡地址推算 |
+| `sync_dns_strategy` | `true` | 根据探测结果自动设置默认 DNS 策略 |
+
+要点：
+
+- 与 `client_subnet` **互斥**，两者同时配置会启动报错；手动指定 `client_subnet` 时请关闭本功能。
+- 自动忽略私网/保留段（`100.64.0.0/10`、`198.18.0.0/15`、`fc00::/7` 等），不会把 Fake-IP 或内网地址当成出口。
+- 策略同步规则：同时有 IPv4+IPv6 → `prefer_ipv6`；仅 IPv4 → `ipv4_only`；仅 IPv6 → `ipv6_only`。`sync_dns_strategy: false` 可只下发 ECS 不改策略。
+- 探测请求需要能绕过隧道直连，否则可能测到隧道出口的地址。日志出现 `auto client subnet: ... bypass ...` 告警时，按提示配置 `route.auto_detect_interface`、`route.default_mark` 或 `tun.auto_redirect_output_mark` 之一。
+- 内置 `providers` 在国内网络可能不可达，可替换成自己可访问的查 IP 接口。
 
 ## 出站负载均衡熔断剔除
 
