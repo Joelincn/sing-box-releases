@@ -2,7 +2,7 @@
 
 基于 [reF1nd/sing-box](https://github.com/reF1nd/sing-box) 的自定义构建，支持 DNS 轮询策略。
 
-（上游文档： https://github.com/reF1nd/sing-box/tree/reF1nd-testing-next/docs/configuration ）
+（上游文档： https://ref1nd.github.io/sing-box-docs/zh-Hans/docs/ ）
 
 ## 特性
 
