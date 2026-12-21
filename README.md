@@ -9,6 +9,7 @@
 - **DNS 轮询策略**：支持在 DNS 组中使用 `round_robin` 策略，另有组内服务商 15 分钟熔断剔除（`exclude_threshold`）
 - **自动 ECS 与 DNS 策略同步**：`dns.auto_client_subnet` 自动探测出口地址下发 ECS 并按 IPv4/IPv6 能力调整 DNS 策略
 - **出站负载均衡熔断**：`loadbalance` 组 15 分钟熔断剔除（`exclude_threshold`），三种策略通用
+- **被动 TCP 吞吐质量筛选**：`loadbalance` / `urltest` 可选 `quality`，连接结束读取内核 `TCP_INFO` 筛选慢节点，无逐包计数、无主动探测、不破坏 splice
 - **支持Mieru 协议出站**
 - **支持Sudoku 协议出站**
 - **线路优化**：透明连接重试（`connect_retry`）＋入口服务器自动故障转移（`entry_failover`）
@@ -188,6 +189,54 @@
 ```
 
 说明：银行类 App 不掐线、SSH 22 端口不掐线；条目内条件 AND、条目间 OR；`package_name` 仅 Android，`process_name`/`process_path` 仅桌面
+
+## 被动 TCP 吞吐质量筛选（`quality`）
+
+`loadbalance` 和 `urltest` 组可启用被动质量筛选：连接结束时读取一次内核 `TCP_INFO` 的收发字节数与最后数据活动时间，计算真实吞吐样本；不逐包计数、不主动探测、不增加额外流量，并保留原有 splice 快速路径。
+
+```json
+{
+  "outbounds": [
+    {
+      "type": "loadbalance",
+      "tag": "lb-out",
+      "outbounds": ["proxy-a", "proxy-b", "proxy-c"],
+      "strategy": "round-robin",
+      "quality": {
+        "enabled": true,
+        "min_goodput_mbps": 2,
+        "relative_floor": 0.35,
+        "window": "10m",
+        "min_samples": 3,
+        "min_sample_bytes": 524288,
+        "min_sample_duration": "2s"
+      }
+    }
+  ]
+}
+```
+
+`urltest` 同样支持 `quality` 字段（与 `fallback` 一起使用）。默认值：
+
+| 字段 | 默认值 | 说明 |
+|------|--------|------|
+| `enabled` | `false` | 显式开启后才生效 |
+| `min_goodput_mbps` | `2` | 绝对下限；显式写 `0` 可关闭绝对规则 |
+| `relative_floor` | `0.35` | 相对组内中位数的下限比例；显式写 `0` 可关闭相对规则 |
+| `window` | `10m` | 样本统计窗口 |
+| `min_samples` | `3` | 判定前所需的有效样本数 |
+| `min_sample_bytes` | `524288` | 单连接计入统计的最小字节数（过滤小请求/心跳） |
+| `min_sample_duration` | `2s` | 单连接最小活跃时长 |
+
+行为说明：
+
+- 样本不足的节点为 `unknown`，始终可用；只有达到最小样本数且吞吐低于阈值的节点才判为 `degraded`。
+- 嵌套组按真实叶子 outbound 统计，阈值按当前组内成员计算；`urltest` 的成员若是 `loadbalance` 组，由内层组做叶子筛选，外层不重复过滤。
+- `loadbalance` 三种策略优先选择未降级成员；`urltest` 保持原 `fallback` 顺序与 `max_delay`，只跳过已知 `degraded` 成员；组内全部成员都 `degraded` 时自动放宽兜底，不会无节点可用。
+- 质量变化默认只影响新连接，不打断已有连接；已有连接是否掐断仍由 `interrupt_exist_connections` 控制。
+- 仅统计 TCP 叶子连接；UDP 不参与吞吐筛选（按未知/可用处理）。
+- **`relative_floor` 按同组中位数计算，不要把不同机场/不同订阅的节点混进同一个启用相对阈值的组**，否则中位数没有可比性。跨机场混用时请按机场分组，或关闭 `relative_floor` 仅用 `min_goodput_mbps`（也可显式设为 `0`）。
+- Linux / Android 才提供 `TCP_INFO` 数据；其他平台样本始终不足，节点保持 `unknown` 可用。
 
 ## 线路可用性优化（连接重试 + 入口故障转移）
 
