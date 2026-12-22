@@ -194,6 +194,8 @@
 
 `loadbalance` 和 `urltest` 组可启用被动质量筛选：短连接结束时读取一次内核 `TCP_INFO` 的收发字节数与最后数据活动时间；长连接/多路复用连接（如 Mieru underlay、HTTP Mask 连接复用等）由通用周期采样器每 10 秒读取一次字节增量，达到阈值即生成样本。不逐包计数、不主动探测、不增加额外流量，并保留原有 splice 快速路径。
 
+**作用与适用场景**：传统 `urltest` 只测延迟，节点被限速/阻断时可能仍显示“低延迟”但实际下载、视频、网页加载很慢。`quality` 用真实 TCP 流量的吞吐（goodput）做被动筛选，把“延迟看起来低但吞吐已经劣化”的叶子节点标为 `degraded`，让 `loadbalance` / `urltest` 优先避开它们，同时不产生额外探测流量。适合节点容易限速、晚高峰拥挤或长连接复用较多的环境；刚启动样本不足时不会误杀节点。
+
 ```json
 {
   "outbounds": [
@@ -216,7 +218,30 @@
 }
 ```
 
-`urltest` 同样支持 `quality` 字段（与 `fallback` 一起使用）。默认值：
+`urltest` 同样支持 `quality` 字段（与 `fallback` 一起使用），最简写法只写 `"enabled": true` 即可，其余参数走默认值：
+
+```json
+{
+  "outbounds": [
+    {
+      "type": "urltest",
+      "tag": "auto",
+      "outbounds": ["node-a", "node-b", "node-c"],
+      "url": "http://cp.cloudflare.com/generate_204",
+      "interval": "3m",
+      "fallback": {
+        "enabled": true,
+        "max_delay": "500ms"
+      },
+      "quality": {
+        "enabled": true
+      }
+    }
+  ]
+}
+```
+
+默认值：
 
 | 字段 | 默认值 | 说明 |
 |------|--------|------|
@@ -238,6 +263,13 @@
 - 仅统计 TCP 叶子连接；UDP 不参与吞吐筛选（按未知/可用处理）。
 - **`relative_floor` 按同组中位数计算，不要把不同机场/不同订阅的节点混进同一个启用相对阈值的组**，否则中位数没有可比性。跨机场混用时请按机场分组，或关闭 `relative_floor` 仅用 `min_goodput_mbps`（也可显式设为 `0`）。
 - Linux / Android / Windows 提供 TCP_INFO 数据（Windows 需 Windows 10 1703+ 或 Windows 11，使用 `SIO_TCP_INFO`/`TCP_INFO_v0` 且无需管理员权限）；其他平台样本始终不足，节点保持 `unknown` 可用。
+
+**调参建议**：
+
+- 默认 `min_goodput_mbps: 5` + `relative_floor: 0.35` 适合家庭宽带和常规视频/下载场景；如果节点整体带宽较低（例如移动网络或小水管节点），可把 `min_goodput_mbps` 调低到 `1`~`3`，或显式写 `0` 关闭绝对阈值。
+- 组内混合了不同机场/不同订阅节点时，建议按机场拆分组，或把 `relative_floor` 显式设为 `0`，只用 `min_goodput_mbps` 判断。
+- 不确定阈值时先用默认值观察；样本不足的节点不会立刻被剔除，只有窗口内积累到 `min_samples` 个有效吞吐样本后才会参与降级判定。
+- 开启 `quality` 的 `urltest` 会在 debug 日志里多打印 `quality_pass=true/false`（`false` 表示本次只能放宽兜底选择 degraded 节点）；未开启时日志保持原样。
 
 ## 线路可用性优化（连接重试 + 入口故障转移）
 
