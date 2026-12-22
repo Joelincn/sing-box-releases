@@ -236,7 +236,7 @@
 - 质量变化默认只影响新连接，不打断已有连接；已有连接是否掐断仍由 `interrupt_exist_connections` 控制。
 - 仅统计 TCP 叶子连接；UDP 不参与吞吐筛选（按未知/可用处理）。
 - **`relative_floor` 按同组中位数计算，不要把不同机场/不同订阅的节点混进同一个启用相对阈值的组**，否则中位数没有可比性。跨机场混用时请按机场分组，或关闭 `relative_floor` 仅用 `min_goodput_mbps`（也可显式设为 `0`）。
-- Linux / Android 才提供 `TCP_INFO` 数据；其他平台样本始终不足，节点保持 `unknown` 可用。
+- Linux / Android / Windows 提供 TCP_INFO 数据（Windows 需 Windows 10 1703+ 或 Windows 11，使用 `SIO_TCP_INFO`/`TCP_INFO_v0` 且无需管理员权限）；其他平台样本始终不足，节点保持 `unknown` 可用。
 
 ## 线路可用性优化（连接重试 + 入口故障转移）
 
