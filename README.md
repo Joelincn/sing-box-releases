@@ -204,9 +204,9 @@
       "strategy": "round-robin",
       "quality": {
         "enabled": true,
-        "min_goodput_mbps": 2,
+        "min_goodput_mbps": 5,
         "relative_floor": 0.35,
-        "window": "10m",
+        "window": "15m",
         "min_samples": 3,
         "min_sample_bytes": 524288,
         "min_sample_duration": "2s"
@@ -221,9 +221,9 @@
 | 字段 | 默认值 | 说明 |
 |------|--------|------|
 | `enabled` | `false` | 显式开启后才生效 |
-| `min_goodput_mbps` | `2` | 绝对下限；显式写 `0` 可关闭绝对规则 |
+| `min_goodput_mbps` | `5` | 绝对下限；显式写 `0` 可关闭绝对规则 |
 | `relative_floor` | `0.35` | 相对组内中位数的下限比例；显式写 `0` 可关闭相对规则 |
-| `window` | `10m` | 样本统计窗口 |
+| `window` | `15m` | 样本统计窗口（滑动过期，每节点最多保留最近 32 条样本） |
 | `min_samples` | `3` | 判定前所需的有效样本数 |
 | `min_sample_bytes` | `524288` | 单连接计入统计的最小字节数（过滤小请求/心跳） |
 | `min_sample_duration` | `2s` | 单连接最小活跃时长 |
