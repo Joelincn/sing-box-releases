@@ -13,7 +13,7 @@
 - **支持Mieru 协议出站**
 - **支持Sudoku 协议出站**
 - **线路优化**：透明连接重试（`connect_retry`）＋入口服务器自动故障转移（`entry_failover`）
-- **多平台支持**：Windows amd64、Linux arm64/amd64、Android SFA
+- **多平台支持**：Windows amd64、Linux arm64/amd64、Android SFA（arm64-v8a/x86_64/x86/armeabi-v7a）
 
 ## 支持的平台
 
@@ -21,7 +21,7 @@
 |------|------|----------|
 | Windows | amd64 | `sing-box-{version}-windows-amd64.zip`  |  
 | Linux | arm64/amd64 | `sing-box-{version}-linux-arm64.tar.gz`/`sing-box-{version}-linux-amd64.tar.gz` |
-| Android | arm64-v8a | `SFA-{version}-arm64-v8a.apk`、`SFA-{version}-universal.apk` |
+| Android | arm64-v8a / x86_64 / x86 / armeabi-v7a | `SFA-{version}-{abi}.apk`、`SFA-{version}-universal.apk`，另提供 `SFA-{version}-legacy-android-5-*.apk` |
 
 ( Windows和Linux建议配合Gui For Singbox使用，Gui For Singbox项目地址 ：https://github.com/GUI-for-Cores/GUI.for.SingBox )
 

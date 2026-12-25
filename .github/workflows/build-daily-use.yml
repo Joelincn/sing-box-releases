@@ -31,7 +31,7 @@ on:
         type: boolean
         default: true
       build_android:
-        description: 'Build Android SFA (arm64)'
+        description: 'Build Android SFA (all ABIs, incl. x86_64)'
         required: false
         type: boolean
         default: true
@@ -338,9 +338,13 @@ jobs:
 
   build_android_library:
     if: ${{ github.event.inputs.build_android == 'true' }}
-    name: Build Android library (arm64)
+    name: Build Android library (${{ matrix.go_arch }})
     runs-on: ubuntu-latest
     needs: resolve_source
+    strategy:
+      fail-fast: false
+      matrix:
+        go_arch: ['386', amd64, arm, arm64]
     steps:
       - name: Checkout sing-box
         uses: actions/checkout@v6
@@ -404,7 +408,13 @@ jobs:
         run: |
           set -euo pipefail
           cd sing-box
-          make lib_android TARGET=android/arm64 VERSION=${{ github.event.inputs.version }} OUT=dist/arm64
+          test -f experimental/libbox/ffi.json
+          make lib_android \
+            TARGET=android/${{ matrix.go_arch }} \
+            VERSION="${{ github.event.inputs.version }}" \
+            OUT="dist/${{ matrix.go_arch }}"
+          test -s "dist/${{ matrix.go_arch }}/libbox.aar"
+          test -s "dist/${{ matrix.go_arch }}/libbox-legacy.aar"
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           GOTOOLCHAIN: local
@@ -412,15 +422,26 @@ jobs:
       - name: Upload library
         uses: actions/upload-artifact@v7
         with:
-          name: android-library-arm64
+          name: android-library-${{ matrix.go_arch }}
           path: sing-box/dist
           compression-level: 0
+          if-no-files-found: error
 
   build_android:
     if: ${{ github.event.inputs.build_android == 'true' }}
-    name: Build Android APK
+    name: Build Android APK (${{ matrix.variant }})
     runs-on: ubuntu-latest
     needs: [resolve_source, build_android_library]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: other
+            task: :app:assembleOtherRelease
+            output: app/build/outputs/apk/other/release/*.apk
+          - variant: other-legacy
+            task: :app:assembleOtherLegacyRelease
+            output: app/build/outputs/apk/otherLegacy/release/*.apk
     steps:
       - name: Checkout sing-box
         uses: actions/checkout@v6
@@ -456,6 +477,17 @@ jobs:
           grep -n 'applicationId' sing-box-for-android/app/build.gradle.kts
           grep -n 'RELEASES_URL' sing-box-for-android/app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt
           grep -n '^VERSION_' sing-box-for-android/version.properties
+
+      - name: Update GO_VERSION
+        run: |
+          set -euo pipefail
+          file="sing-box-for-android/version.properties"
+          if grep -q '^GO_VERSION=' "$file"; then
+            sed -i "s/^GO_VERSION=.*/GO_VERSION=go${GO_VERSION}/" "$file"
+          else
+            printf '\nGO_VERSION=go%s\n' "$GO_VERSION" >> "$file"
+          fi
+          grep '^GO_VERSION=' "$file"
 
       - name: Setup Go
         uses: actions/setup-go@v6
@@ -509,13 +541,21 @@ jobs:
           path: libbox-inputs
           merge-multiple: true
 
-      - name: Copy libraries to Android project
+      - name: Merge libraries
         run: |
           set -euo pipefail
+          for arch in 386 amd64 arm arm64; do
+            test -s "libbox-inputs/${arch}/libbox.aar"
+            test -s "libbox-inputs/${arch}/libbox-legacy.aar"
+          done
+          cd sing-box
+          go run ./cmd/internal/merge_aar -output ../libbox.aar ../libbox-inputs/*/libbox.aar
+          go run ./cmd/internal/merge_aar -output ../libbox-legacy.aar ../libbox-inputs/*/libbox-legacy.aar
+
+      - name: Prepare Android client
+        run: |
           mkdir -p sing-box-for-android/app/libs
-          # Copy arm64 library
-          cp libbox-inputs/arm64/libbox.aar sing-box-for-android/app/libs/
-          cp libbox-inputs/arm64/libbox-legacy.aar sing-box-for-android/app/libs/
+          cp libbox.aar libbox-legacy.aar sing-box-for-android/app/libs/
 
       - name: Decode Keystore
         run: echo "${{ secrets.RELEASE_KEYSTORE_FILE }}" | base64 -d > sing-box-for-android/app/release.keystore
@@ -524,7 +564,7 @@ jobs:
         run: |
           cd sing-box-for-android
           chmod +x gradlew
-          ./gradlew --build-cache --parallel :app:assembleOtherRelease \
+          ./gradlew --build-cache --parallel "${{ matrix.task }}" \
             -Pandroid.injected.signing.store.file=$(pwd)/app/release.keystore \
             -Pandroid.injected.signing.store.password="${{ secrets.RELEASE_KEYSTORE_PASSWORD }}" \
             -Pandroid.injected.signing.key.alias="${{ secrets.RELEASE_KEY_ALIAS }}" \
@@ -535,10 +575,11 @@ jobs:
       - name: Prepare upload
         run: |
           set -euo pipefail
+          shopt -s failglob
           mkdir -p dist
-          find sing-box-for-android/app/build/outputs/apk -name "*.apk" -exec cp {} dist/ \;
+          cp -- "sing-box-for-android/${MATRIX_OUTPUT%/*}"/*.apk dist/
           # Rename APK files to include Mustang suffix, strip upstream -reF1nd infix
-          VERSION="${{ github.event.inputs.version }}"
+          VERSION="$INPUT_VERSION"
           BASE_VERSION="${VERSION%%-*}"
           for apk in dist/SFA-*.apk; do
             if [ -f "$apk" ]; then
@@ -552,17 +593,21 @@ jobs:
               echo "Renamed: $(basename "$apk") -> $(basename "$new_name")"
             fi
           done
-          printf '{\n    "version_code": %s,\n    "version_name": "%s"\n}\n' \
-            "$VERSION_CODE" "$VERSION" > dist/SFA-version-metadata.json
-          cat dist/SFA-version-metadata.json
-          # Only ship arm64-v8a + universal, drop other-ABI shells (no native .so built)
-          find dist -name 'SFA-*.apk' ! -name '*arm64-v8a.apk' ! -name '*universal.apk' -delete
+          if [[ "$MATRIX_VARIANT" == "other" ]]; then
+            printf '{\n    "version_code": %s,\n    "version_name": "%s"\n}\n' \
+              "$VERSION_CODE" "$VERSION" > dist/SFA-version-metadata.json
+            cat dist/SFA-version-metadata.json
+          fi
           echo "=== Final dist ===" && ls -la dist
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          MATRIX_OUTPUT: ${{ matrix.output }}
+          MATRIX_VARIANT: ${{ matrix.variant }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: android-apk
+          name: android-apk-${{ matrix.variant }}
           path: dist
 
   publish:

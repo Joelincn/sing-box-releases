@@ -7,7 +7,8 @@
   "supported_platforms": [
     "Windows amd64",
     "Linux arm64",
-    "Android SFA (arm64)"
+    "Linux amd64",
+    "Android SFA (arm64-v8a, x86_64, x86, armeabi-v7a; legacy APK included)"
   ],
-  "last_updated": "2026-09-25"
+  "last_updated": "2026-12-25"
 }
