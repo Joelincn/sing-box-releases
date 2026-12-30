@@ -159,7 +159,7 @@
 
 **剔除联动掐线**（`interrupt_exist_connections`＋`interrupt_exclude`）：
 - 节点被熔断剔除时，可选同时掐断它的已有连接（默认只跳过新连接）
-- `interrupt_exclude` 豁免命中连接不断开：条目内多条件 AND、条目间 OR，条件含 `domain_suffix` / `package_name`（仅 Android）/ `process_name` / `process_path`（仅桌面）/ `port` / `rule_set`
+- `interrupt_exclude` 豁免命中连接不断开：条目内多条件 AND、条目间 OR，条件含 `domain_suffix` / `package_name`（仅 Android）/ `process_name` / `process_path`（仅桌面）/ `port` / `rule_set`；同样适用于 `loadbalance` 的 `quality` 降级断线
 - 注意：条目至少写一个条件（空条目会被解析器静默丢弃）；`rule_set` 写错 tag 启动报错；豁免只保不断开，被剔节点照样不接新连；域名条件要求域名可见
 
 典型配置：
@@ -246,7 +246,7 @@
 | 字段 | 默认值 | 说明 |
 |------|--------|------|
 | `enabled` | `false` | 显式开启后才生效 |
-| `interrupt_degraded_connections` | `true` | 仅 `urltest`：叶子节点新进入 `degraded` 且存在健康替代节点时，只中断该叶子节点的现存连接促使其重新连接；敏感节点组可设为 `false` 关闭 |
+| `interrupt_degraded_connections` | `true` | `loadbalance` 和 `urltest`：叶子节点新进入 `degraded` 且存在可用健康候选时，只中断该叶子节点的现存连接促使其重新连接；敏感节点组可设为 `false` 关闭 |
 | `min_goodput_mbps` | `5` | 绝对下限；显式写 `0` 可关闭绝对规则 |
 | `relative_floor` | `0.35` | 相对组内中位数的下限比例；显式写 `0` 可关闭相对规则 |
 | `window` | `30m` | 样本统计窗口（滑动过期，每节点最多保留最近 256 条样本） |
@@ -260,8 +260,9 @@
 - 长连接周期采样自动适用于所有被采集的 TCP 出站连接，不按协议区分（Mieru、Sudoku 复用、AnyTLS 等都会自动覆盖）；周期样本推进字节基线，连接关闭时只记录剩余尾部，不会重复计数；空闲连接不产生样本。
 - 嵌套组按真实叶子 outbound 统计，阈值按当前组内成员计算；`urltest` 的成员若是 `loadbalance` 组，由内层组做叶子筛选，外层不重复过滤。
 - `loadbalance` 三种策略优先选择未降级成员；`urltest` 保持原 `fallback` 顺序与 `max_delay`，只跳过已知 `degraded` 成员；组内全部成员都 `degraded` 时自动放宽兜底，不会无节点可用。
-- `urltest` 的 `quality` 默认开启 `interrupt_degraded_connections`（含启用 `fallback` 的 `urltest`）：当某个叶子节点新进入 `degraded` 且组内仍有未降级的健康候选时，会只中断该叶子节点的现存连接（普通连接与 TUN flow 均覆盖），让客户端自动重连并切换到其他节点；同一降级周期只触发一次，节点恢复健康后下一轮降级会再次生效。全部成员都降级、只能放宽兜底时不会触发断线。敏感节点组可单独配置 `"quality": {"interrupt_degraded_connections": false}` 关闭此行为。
-- `loadbalance` 的质量变化默认仍只影响新连接，不主动打断已有连接；`loadbalance` 已有连接是否掐断仍由 `exclude_threshold` + `interrupt_exist_connections` / `interrupt_exclude` 控制。`urltest` 原有的 `interrupt_exist_connections` 节点切换全局掐线逻辑也保持不变。
+- `loadbalance` 和 `urltest` 的 `quality` 默认开启 `interrupt_degraded_connections`（`urltest` 含启用 `fallback` 的情况）：当某个叶子节点新进入 `degraded` 且组内仍有可用且未降级的健康候选时，只中断该叶子节点的现存连接（普通连接与 TUN flow 均覆盖），让客户端自动重连并切换到其他节点；同一降级周期只触发一次，节点恢复健康后下一轮降级会再次生效。全部成员都降级、没有健康候选而只能放宽兜底时不会触发断线。敏感节点组可单独配置 `"quality": {"interrupt_degraded_connections": false}` 关闭此行为。
+- `interrupt_exclude` 的全部排除规则（程序、包名、域名、端口、路径、规则集等）同样保护 `loadbalance` 的 `quality` 降级断线：命中任一排除条目的连接不会被质量降级断开，也不会被 `exclude_threshold` 断开；启用 `quality` 降级断线时即使未开启 `interrupt_exist_connections`，这些排除规则也会生效。
+- `loadbalance` 原有 `exclude_threshold` 15 分钟熔断与 `interrupt_exist_connections` / `interrupt_exclude` 语义保持不变，并与 `quality` 降级断线共享连接追踪，各自触发但不重复冲突。`urltest` 原有的 `interrupt_exist_connections` 节点切换全局掐线逻辑也保持不变。若敏感组希望完全禁止任何断线，请同时设置 `interrupt_exist_connections: false` 与 `quality.interrupt_degraded_connections: false`。
 - 仅统计 TCP 叶子连接；UDP 不参与吞吐筛选（按未知/可用处理）。
 - **`relative_floor` 按同组中位数计算，不要把不同机场/不同订阅的节点混进同一个启用相对阈值的组**，否则中位数没有可比性。跨机场混用时请按机场分组，或关闭 `relative_floor` 仅用 `min_goodput_mbps`（也可显式设为 `0`）。
 - Linux / Android / Windows 提供 TCP_INFO 数据（Windows 需 Windows 10 1703+ 或 Windows 11，使用 `SIO_TCP_INFO`/`TCP_INFO_v0` 且无需管理员权限）；其他平台样本始终不足，节点保持 `unknown` 可用。
