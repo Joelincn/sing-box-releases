@@ -206,7 +206,7 @@
       "strategy": "round-robin",
       "quality": {
         "enabled": true,
-        "min_goodput_mbps": 5,
+        "min_goodput_mbps": 7,
         "relative_floor": 0.35,
         "window": "30m",
         "min_samples": 3,
@@ -247,7 +247,7 @@
 |------|--------|------|
 | `enabled` | `false` | 显式开启后才生效 |
 | `interrupt_degraded_connections` | `true` | `loadbalance` 和 `urltest`：叶子节点新进入 `degraded` 且存在可用健康候选时，只中断该叶子节点的现存连接促使其重新连接；敏感节点组可设为 `false` 关闭 |
-| `min_goodput_mbps` | `5` | 绝对下限；显式写 `0` 可关闭绝对规则 |
+| `min_goodput_mbps` | `7` | 绝对下限；显式写 `0` 可关闭绝对规则 |
 | `relative_floor` | `0.35` | 相对组内中位数的下限比例；显式写 `0` 可关闭相对规则 |
 | `window` | `30m` | 样本统计窗口（滑动过期，每节点最多保留最近 256 条样本） |
 | `min_samples` | `3` | 判定前所需的有效样本数 |
@@ -269,7 +269,7 @@
 
 **调参建议**：
 
-- 默认 `min_goodput_mbps: 5` + `relative_floor: 0.35` 适合家庭宽带和常规视频/下载场景；如果节点整体带宽较低（例如移动网络或小水管节点），可把 `min_goodput_mbps` 调低到 `1`~`3`，或显式写 `0` 关闭绝对阈值。
+- 默认 `min_goodput_mbps: 7` + `relative_floor: 0.35` 适合家庭宽带和常规视频/下载场景；如果节点整体带宽较低（例如移动网络或小水管节点），可把 `min_goodput_mbps` 调低到 `1`~`3`，或显式写 `0` 关闭绝对阈值。
 - 组内混合了不同机场/不同订阅节点时，建议按机场拆分组，或把 `relative_floor` 显式设为 `0`，只用 `min_goodput_mbps` 判断。
 - 不确定阈值时先用默认值观察；样本不足的节点不会立刻被剔除，只有窗口内积累到 `min_samples` 个有效吞吐样本后才会参与降级判定。
 - 开启 `quality` 的 `urltest` 会在 debug 日志里多打印 `quality_pass=true/false`（`false` 表示本次只能放宽兜底选择 degraded 节点）；未开启时日志保持原样。

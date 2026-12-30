@@ -302,6 +302,24 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
 
+      - name: Extract libcronet.dll (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        env:
+          CRONET_LIB_PATH: lib/windows_${{ matrix.goarch }}/libcronet.dll
+        run: |
+          $CRONET_GO_VERSION = Get-Content sing-box/.github/CRONET_GO_VERSION
+          git init "$env:RUNNER_TEMP/cronet-go-lib"
+          git -C "$env:RUNNER_TEMP/cronet-go-lib" remote add origin https://github.com/sagernet/cronet-go.git
+          git -C "$env:RUNNER_TEMP/cronet-go-lib" sparse-checkout set --no-cone "/$env:CRONET_LIB_PATH"
+          git -C "$env:RUNNER_TEMP/cronet-go-lib" fetch --depth=1 --filter=blob:none origin "$CRONET_GO_VERSION"
+          git -C "$env:RUNNER_TEMP/cronet-go-lib" checkout FETCH_HEAD
+          $source = Join-Path "$env:RUNNER_TEMP/cronet-go-lib" $env:CRONET_LIB_PATH
+          if (-not (Test-Path $source) -or (Get-Item $source).Length -eq 0) {
+            throw "Missing or empty libcronet.dll: $source"
+          }
+          Copy-Item $source "sing-box/dist/libcronet.dll"
+
       - name: Archive (Linux)
         if: matrix.platform == 'linux'
         shell: bash
@@ -320,14 +338,24 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          cd sing-box/dist
+          Set-Location sing-box
           $DIR_NAME = "sing-box-${{ github.event.inputs.version }}-windows-${{ matrix.arch }}"
-          mkdir "$DIR_NAME"
-          Copy-Item ../LICENSE "$DIR_NAME/"
-          Copy-Item sing-box.exe "$DIR_NAME/"
-          Compress-Archive -Path "$DIR_NAME" -DestinationPath "$DIR_NAME.zip"
-          Remove-Item -Recurse "$DIR_NAME"
-          Remove-Item sing-box.exe
+          $OUT_DIR = "dist/$DIR_NAME"
+          mkdir $OUT_DIR
+          Copy-Item LICENSE "$OUT_DIR/"
+          Copy-Item "dist/sing-box.exe" "$OUT_DIR/"
+          Copy-Item "dist/libcronet.dll" "$OUT_DIR/"
+          go run ./cmd/internal/stage_wintun "${{ matrix.arch }}" "$OUT_DIR"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in @("$OUT_DIR/wintun.dll", "$OUT_DIR/licenses/wintun.txt", "$OUT_DIR/libcronet.dll")) {
+            if (-not (Test-Path $file) -or (Get-Item $file).Length -eq 0) {
+              throw "Missing or empty Windows runtime asset: $file"
+            }
+          }
+          Get-ChildItem -Recurse $OUT_DIR | Select-Object FullName,Length
+          Compress-Archive -Path "$OUT_DIR" -DestinationPath "dist/$DIR_NAME.zip"
+          Remove-Item -Recurse "$OUT_DIR"
+          Remove-Item "dist/sing-box.exe","dist/libcronet.dll"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
