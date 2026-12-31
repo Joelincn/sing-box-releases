@@ -287,7 +287,7 @@ TCP 拨号（含出站握手）失败时，在把错误抛给应用之前，用*
   "route": {
     "connect_retry": {
       "enabled": true,
-      "max_attempts": 4,
+      "max_attempts": 5,
       "delays": ["0s", "1s", "1s", "2s"],
       "budget": "10s"
     }
